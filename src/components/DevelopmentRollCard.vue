@@ -26,7 +26,10 @@ const props = defineProps({
 const emit = defineEmits<{
   sendToLab: [payload: { id: number; lab_name: string; sent_to_lab_date: string }]
   markScanned: [payload: { id: number; scanned_at: string }]
+  deleteRoll: [id: number]
 }>()
+
+const confirmDelete = ref(false)
 
 const labName = ref(props.roll.lab_name ?? '')
 const sentDate = ref(props.roll.sent_to_lab_date ?? new Date().toISOString().slice(0, 10))
@@ -56,9 +59,21 @@ const submitMarkScanned = () => {
         <h3>{{ roll.model }}</h3>
         <p class="film">{{ roll.film_name }} · ISO {{ roll.iso }}</p>
       </div>
-      <span class="badge" :class="isAtLab ? 'at-lab' : 'awaiting'">
-        {{ isAtLab ? 'At the Lab' : 'Awaiting Lab' }}
-      </span>
+      <div class="header-badges">
+        <span class="badge" :class="isAtLab ? 'at-lab' : 'awaiting'">
+          {{ isAtLab ? 'At the Lab' : 'Awaiting Lab' }}
+        </span>
+        <template v-if="!confirmDelete">
+          <button class="delete-btn" type="button" @click="confirmDelete = true" title="Delete roll">✕</button>
+        </template>
+        <template v-else>
+          <div class="confirm-inline">
+            <span class="confirm-text">Delete?</span>
+            <button class="confirm-yes" type="button" @click="emit('deleteRoll', roll.id)">Yes</button>
+            <button class="confirm-no" type="button" @click="confirmDelete = false">No</button>
+          </div>
+        </template>
+      </div>
     </header>
 
     <div class="dates">
@@ -152,6 +167,68 @@ h3 {
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.05em;
+  background: #fff;
+  color: #111;
+}
+
+.header-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.delete-btn {
+  background: transparent;
+  color: #bbb;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  width: 26px;
+  height: 26px;
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.delete-btn:hover {
+  color: #c0392b;
+  border-color: #c0392b;
+}
+
+.confirm-inline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.confirm-text {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #c0392b;
+}
+
+.confirm-yes, .confirm-no {
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 2px solid #111;
+  box-shadow: 2px 2px 0 #111;
+}
+
+.confirm-yes {
+  background: #c0392b;
+  color: #fff;
+  border-color: #c0392b;
+  box-shadow: 2px 2px 0 #7a1a11;
+}
+
+.confirm-no {
   background: #fff;
   color: #111;
 }

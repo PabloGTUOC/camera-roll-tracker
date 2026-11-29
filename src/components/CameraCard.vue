@@ -20,11 +20,13 @@ const props = defineProps({
 
 const emit = defineEmits<{
   finishRoll: [payload: { id: number; end_date: string }]
+  unloadRoll: [id: number]
   deleteCamera: [id: number]
 }>()
 
 const endDate = ref('')
 const confirmDelete = ref(false)
+const confirmUnload = ref(false)
 
 const expirationLabel = computed(() => {
   if (!props.activeRoll) return ''
@@ -85,7 +87,19 @@ const fmt = (d: string) =>
     <div v-if="activeRoll" class="finish">
       <label class="finish-label" for="end-date">End date</label>
       <input id="end-date" v-model="endDate" type="date" />
-      <button :disabled="!endDate" type="button" class="finish-btn" @click="submitFinish">Finish roll</button>
+      <div class="finish-row">
+        <button :disabled="!endDate" type="button" class="finish-btn" @click="submitFinish">Finish roll</button>
+        <template v-if="!confirmUnload">
+          <button type="button" class="unload-btn" @click="confirmUnload = true">Unload</button>
+        </template>
+        <template v-else>
+          <div class="confirm-inline">
+            <span class="confirm-text">Unload?</span>
+            <button type="button" class="confirm-yes" @click="emit('unloadRoll', activeRoll.id); confirmUnload = false">Yes</button>
+            <button type="button" class="confirm-no" @click="confirmUnload = false">No</button>
+          </div>
+        </template>
+      </div>
     </div>
   </article>
 </template>
@@ -219,6 +233,33 @@ input[type='date'] {
   color: #888;
   box-shadow: none;
   cursor: not-allowed;
+}
+
+.finish-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.unload-btn {
+  background: #fff;
+  color: #c0392b;
+  border: 2px solid #c0392b;
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-weight: 800;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 #7a1a11;
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+
+.unload-btn:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 #7a1a11;
 }
 
 /* Delete */

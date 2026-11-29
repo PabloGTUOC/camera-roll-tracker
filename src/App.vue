@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import CameraCard from './components/CameraCard.vue'
 import DevelopmentRollCard from './components/DevelopmentRollCard.vue'
+import DashboardView from './components/DashboardView.vue'
 import HistoryTable from './components/HistoryTable.vue'
 import LoadRollModal from './components/LoadRollModal.vue'
 import NewCameraModal from './components/NewCameraModal.vue'
@@ -21,7 +22,14 @@ type DevelopmentRoll = {
   uploaded_to_nas: number
 }
 type HistoryRoll = DevelopmentRoll & { scanned_at: string }
-type Tab = 'cameras' | 'inventory' | 'development' | 'history'
+type Stats = {
+  summary: { active: number; in_development: number; finished: number }
+  perCamera: Array<{ model: string; total: number }>
+  perMonth: Array<{ month: string; count: number }>
+  perFilm: Array<{ name: string; format: string; count: number }>
+  formatSplit: Array<{ format: string; count: number }>
+}
+type Tab = 'cameras' | 'inventory' | 'development' | 'history' | 'dashboard'
 
 const apiBase = '/api'
 const currentTab = ref<Tab>('cameras')
@@ -31,6 +39,7 @@ const filmTypes = ref<FilmType[]>([])
 const activeRolls = ref<ActiveRoll[]>([])
 const developmentRolls = ref<DevelopmentRoll[]>([])
 const historyRolls = ref<HistoryRoll[]>([])
+const stats = ref<Stats | null>(null)
 
 const isLoading = ref(false)
 const errorMessage = ref('')
@@ -151,18 +160,20 @@ const fetchJson = async <T>(path: string): Promise<T> => {
 const refreshData = async () => {
   isLoading.value = true
   try {
-    const [cameraData, filmTypeData, rollData, devData, histData] = await Promise.all([
+    const [cameraData, filmTypeData, rollData, devData, histData, statsData] = await Promise.all([
       fetchJson<Camera[]>('/cameras'),
       fetchJson<FilmType[]>('/film-types'),
       fetchJson<ActiveRoll[]>('/rolls/active'),
       fetchJson<DevelopmentRoll[]>('/rolls/development'),
       fetchJson<HistoryRoll[]>('/rolls/history'),
+      fetchJson<Stats>('/rolls/stats'),
     ])
     cameras.value = cameraData
     filmTypes.value = filmTypeData
     activeRolls.value = rollData
     developmentRolls.value = devData
     historyRolls.value = histData
+    stats.value = statsData
   } catch (err) { handleError((err as Error).message) }
   finally { isLoading.value = false }
 }
@@ -212,8 +223,18 @@ const loadRoll = async (payload: { camera_id: number; film_type_id: number; load
   catch (err) { handleError((err as Error).message) }
 }
 
+const unloadRoll = async (id: number) => {
+  try { await del(`/rolls/${id}/unload`); await refreshData() }
+  catch (err) { handleError((err as Error).message) }
+}
+
 const finishRoll = async (payload: { id: number; end_date: string }) => {
   try { await put(`/rolls/${payload.id}/finish`, { end_date: payload.end_date }); await refreshData() }
+  catch (err) { handleError((err as Error).message) }
+}
+
+const deleteDevRoll = async (id: number) => {
+  try { await del(`/rolls/${id}`); await refreshData() }
   catch (err) { handleError((err as Error).message) }
 }
 
@@ -269,6 +290,9 @@ onMounted(refreshData)
           History
           <span v-if="historyRolls.length" class="count">{{ historyRolls.length }}</span>
         </button>
+        <button type="button" class="btn" :class="{ active: currentTab === 'dashboard' }" @click="currentTab = 'dashboard'">
+          Dashboard
+        </button>
         <button type="button" class="btn" @click="showCameraModal = true">New Camera</button>
         <button type="button" class="btn" @click="showFilmTypeModal = true">New Film Type</button>
         <button type="button" class="btn" @click="showLoadRollModal = true">Load Roll</button>
@@ -287,6 +311,7 @@ onMounted(refreshData)
           :camera="camera"
           :active-roll="activeRollMap.get(camera.id)"
           @finish-roll="finishRoll"
+          @unload-roll="unloadRoll"
           @delete-camera="deleteCamera"
         />
       </section>
@@ -392,9 +417,15 @@ onMounted(refreshData)
           :roll="roll"
           @send-to-lab="sendToLab"
           @mark-scanned="markScanned"
+          @delete-roll="deleteDevRoll"
         />
       </section>
       <section v-else class="empty">No rolls in development. Finish a roll to see it here.</section>
+    </template>
+
+    <!-- Dashboard tab -->
+    <template v-else-if="currentTab === 'dashboard'">
+      <DashboardView :stats="stats" />
     </template>
 
     <!-- History tab -->
