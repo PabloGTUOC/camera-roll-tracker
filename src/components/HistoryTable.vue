@@ -31,7 +31,7 @@ const fmt = (d: string) =>
 
 type SortField = 'model' | 'film_name' | 'load_date'
 const sortKey = ref<SortField>('load_date')
-const sortOrder = ref<'asc' | 'desc'>('asc')
+const sortOrder = ref<'asc' | 'desc'>('desc')
 
 const handleSort = (field: SortField) => {
   if (sortKey.value === field) {

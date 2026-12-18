@@ -51,6 +51,35 @@ const filmTypeDeleteConfirm = ref<number | null>(null)
 
 const activeRollMap = computed(() => new Map(activeRolls.value.map((r) => [r.camera_id, r])))
 
+const cameraSections = computed(() => {
+  const byModel = (a: Camera, b: Camera) =>
+    a.model.localeCompare(b.model, undefined, { sensitivity: 'base' })
+
+  const loaded: Camera[] = []
+  const film35mm: Camera[] = []
+  const mediumFormat: Camera[] = []
+  const other: Camera[] = []
+
+  for (const camera of cameras.value) {
+    if (activeRollMap.value.has(camera.id)) {
+      loaded.push(camera)
+    } else if (camera.supported_film_type === '35mm') {
+      film35mm.push(camera)
+    } else if (camera.supported_film_type === '120mm') {
+      mediumFormat.push(camera)
+    } else {
+      other.push(camera)
+    }
+  }
+
+  return [
+    { key: 'loaded', title: 'Loaded', cameras: loaded.sort(byModel) },
+    { key: '35mm', title: '35mm', cameras: film35mm.sort(byModel) },
+    { key: 'medium-format', title: 'Medium format', cameras: mediumFormat.sort(byModel) },
+    { key: 'other', title: 'Other', cameras: other.sort(byModel) },
+  ].filter(section => section.cameras.length > 0)
+})
+
 const filterFormat = ref<string>('all')
 const filterIso = ref<string | number>('all')
 const filterExpired = ref<string>('all')
@@ -304,17 +333,22 @@ onMounted(refreshData)
 
     <!-- Cameras tab -->
     <template v-if="currentTab === 'cameras'">
-      <section class="cards" v-if="cameras.length">
-        <CameraCard
-          v-for="camera in cameras"
-          :key="camera.id"
-          :camera="camera"
-          :active-roll="activeRollMap.get(camera.id)"
-          @finish-roll="finishRoll"
-          @unload-roll="unloadRoll"
-          @delete-camera="deleteCamera"
-        />
-      </section>
+      <template v-if="cameras.length">
+        <section v-for="section in cameraSections" :key="section.key" class="camera-section">
+          <h2 class="inventory-title">{{ section.title }} · {{ section.cameras.length }}</h2>
+          <div class="cards">
+            <CameraCard
+              v-for="camera in section.cameras"
+              :key="camera.id"
+              :camera="camera"
+              :active-roll="activeRollMap.get(camera.id)"
+              @finish-roll="finishRoll"
+              @unload-roll="unloadRoll"
+              @delete-camera="deleteCamera"
+            />
+          </div>
+        </section>
+      </template>
       <section v-else class="empty">No cameras created yet.</section>
     </template>
 
@@ -645,6 +679,10 @@ h1 {
 .banner.muted { background: #fff; color: #555; }
 
 /* Cards grid */
+.camera-section + .camera-section {
+  margin-top: 28px;
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));

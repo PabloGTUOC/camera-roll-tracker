@@ -50,4 +50,52 @@ describe('App', () => {
     expect(wrapper.text()).toContain('Pentax K1000')
     expect(wrapper.text()).toContain('Portra 400')
   })
+
+  it('places a loaded 120mm camera under Loaded and not under Medium format', async () => {
+    const responses = [
+      [
+        { id: 1, model: 'Hasselblad 500', supported_film_type: '120mm' },
+        { id: 2, model: 'Mamiya RB67', supported_film_type: '120mm' },
+      ],
+      [],
+      [
+        {
+          id: 101,
+          camera_id: 1,
+          film_type_id: 11,
+          load_date: '2024-02-01',
+          end_date: null,
+          model: 'Hasselblad 500',
+          film_name: 'HP5',
+          iso: 400,
+          expiration_date: '2030-01-01',
+        },
+      ],
+      [],
+      [],
+      null,
+    ]
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => responses.shift(),
+      })) as unknown as typeof fetch,
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const sections = wrapper.findAll('.camera-section')
+    expect(sections).toHaveLength(2)
+
+    expect(sections[0]!.find('h2').text()).toBe('Loaded · 1')
+    expect(sections[0]!.text()).toContain('Hasselblad 500')
+    expect(sections[0]!.text()).not.toContain('Mamiya RB67')
+
+    expect(sections[1]!.find('h2').text()).toBe('Medium format · 1')
+    expect(sections[1]!.text()).toContain('Mamiya RB67')
+    expect(sections[1]!.text()).not.toContain('Hasselblad 500')
+  })
 })
