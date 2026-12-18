@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import CameraCard from './components/CameraCard.vue'
 import DevelopmentRollCard from './components/DevelopmentRollCard.vue'
 import DashboardView from './components/DashboardView.vue'
@@ -7,6 +7,7 @@ import HistoryTable from './components/HistoryTable.vue'
 import LoadRollModal from './components/LoadRollModal.vue'
 import NewCameraModal from './components/NewCameraModal.vue'
 import NewFilmTypeModal from './components/NewFilmTypeModal.vue'
+import { normalizeLabKey } from './utils/labName'
 
 type Camera = { id: number; model: string; supported_film_type: string }
 type FilmType = { id: number; name: string; iso: number; format: string; expiration_date: string; quantity: number; roll_count: number }
@@ -22,12 +23,16 @@ type DevelopmentRoll = {
   uploaded_to_nas: number
 }
 type HistoryRoll = DevelopmentRoll & { scanned_at: string }
+type DashboardPreset = '3m' | '12m' | 'year' | 'all' | 'custom'
+type DashboardRange = { preset: DashboardPreset; from: string; to: string }
 type Stats = {
-  summary: { active: number; in_development: number; finished: number }
+  summary: { active: number; in_development: number; finished: number; total: number }
   perCamera: Array<{ model: string; total: number }>
   perMonth: Array<{ month: string; count: number }>
   perFilm: Array<{ name: string; format: string; count: number }>
   formatSplit: Array<{ format: string; count: number }>
+  perLab: Array<{ lab: string; count: number; at_lab: number; avg_days: string | number | null }>
+  range: { from: string | null; to: string | null; first_load_date: string | null }
 }
 type Tab = 'cameras' | 'inventory' | 'development' | 'history' | 'dashboard'
 
@@ -52,6 +57,32 @@ const showLoadRollModal = ref(false)
 const filmTypeDeleteConfirm = ref<number | null>(null)
 
 const activeRollMap = computed(() => new Map(activeRolls.value.map((r) => [r.camera_id, r])))
+
+const labSuggestions = computed(() => {
+  const groups = new Map<string, { total: number; spellings: Map<string, number> }>()
+  for (const roll of [...historyRolls.value, ...developmentRolls.value]) {
+    const trimmed = roll.lab_name?.trim()
+    if (!trimmed) continue
+    const key = normalizeLabKey(trimmed)
+    let group = groups.get(key)
+    if (!group) {
+      group = { total: 0, spellings: new Map() }
+      groups.set(key, group)
+    }
+    group.total += 1
+    group.spellings.set(trimmed, (group.spellings.get(trimmed) ?? 0) + 1)
+  }
+
+  return [...groups.values()]
+    .map((group) => {
+      const bestSpelling = [...group.spellings.entries()].sort(
+        (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+      )[0]![0]
+      return { name: bestSpelling, total: group.total }
+    })
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
+    .map((entry) => entry.name)
+})
 
 const cameraSections = computed(() => {
   const byModel = (a: Camera, b: Camera) =>
@@ -188,8 +219,60 @@ const fetchJson = async <T>(path: string): Promise<T> => {
   return res.json()
 }
 
+const toLocalDateStr = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+const getPresetBounds = (preset: Exclude<DashboardPreset, 'custom'>): { from: string; to: string } => {
+  const now = new Date()
+  const to = toLocalDateStr(now)
+  if (preset === '3m') {
+    return { from: toLocalDateStr(new Date(now.getFullYear(), now.getMonth() - 2, 1)), to }
+  }
+  if (preset === '12m') {
+    return { from: toLocalDateStr(new Date(now.getFullYear(), now.getMonth() - 11, 1)), to }
+  }
+  if (preset === 'year') {
+    return { from: toLocalDateStr(new Date(now.getFullYear(), 0, 1)), to }
+  }
+  return { from: '', to: '' }
+}
+
+const dashboardRange = ref<DashboardRange>({
+  preset: '12m',
+  ...getPresetBounds('12m'),
+})
+
+const buildStatsPath = (range: DashboardRange) => {
+  const params = new URLSearchParams()
+  if (range.from) params.set('from', range.from)
+  if (range.to) params.set('to', range.to)
+  const qs = params.toString()
+  return qs ? `/rolls/stats?${qs}` : '/rolls/stats'
+}
+
+let statsRequestId = 0
+
+const fetchStats = async (range: DashboardRange = dashboardRange.value) => {
+  const requestId = ++statsRequestId
+  try {
+    const statsData = await fetchJson<Stats>(buildStatsPath(range))
+    if (requestId === statsRequestId) {
+      stats.value = statsData
+    }
+  } catch (err) {
+    if (requestId === statsRequestId) {
+      handleError((err as Error).message)
+    }
+  }
+}
+
+watch(dashboardRange, (nextRange) => {
+  fetchStats(nextRange)
+})
+
 const refreshData = async () => {
   isLoading.value = true
+  const requestId = ++statsRequestId
   try {
     const [cameraData, filmTypeData, rollData, devData, histData, statsData] = await Promise.all([
       fetchJson<Camera[]>('/cameras'),
@@ -197,14 +280,16 @@ const refreshData = async () => {
       fetchJson<ActiveRoll[]>('/rolls/active'),
       fetchJson<DevelopmentRoll[]>('/rolls/development'),
       fetchJson<HistoryRoll[]>('/rolls/history'),
-      fetchJson<Stats>('/rolls/stats'),
+      fetchJson<Stats>(buildStatsPath(dashboardRange.value)),
     ])
     cameras.value = cameraData
     filmTypes.value = filmTypeData
     activeRolls.value = rollData
     developmentRolls.value = devData
     historyRolls.value = histData
-    stats.value = statsData
+    if (requestId === statsRequestId) {
+      stats.value = statsData
+    }
   } catch (err) { handleError((err as Error).message) }
   finally { isLoading.value = false }
 }
@@ -485,6 +570,7 @@ onMounted(refreshData)
           v-for="roll in developmentRolls"
           :key="roll.id"
           :roll="roll"
+          :lab-suggestions="labSuggestions"
           @send-to-lab="sendToLab"
           @mark-scanned="markScanned"
           @delete-roll="deleteDevRoll"
@@ -495,7 +581,7 @@ onMounted(refreshData)
 
     <!-- Dashboard tab -->
     <template v-else-if="currentTab === 'dashboard'">
-      <DashboardView :stats="stats" />
+      <DashboardView :stats="stats" v-model:range="dashboardRange" />
     </template>
 
     <!-- History tab -->

@@ -1,45 +1,146 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
+type DashboardPreset = '3m' | '12m' | 'year' | 'all' | 'custom'
+type DashboardRange = { preset: DashboardPreset; from: string; to: string }
 type Stats = {
-  summary: { active: number; in_development: number; finished: number }
+  summary: { active: number; in_development: number; finished: number; total: number }
   perCamera: Array<{ model: string; total: number }>
   perMonth: Array<{ month: string; count: number }>
   perFilm: Array<{ name: string; format: string; count: number }>
   formatSplit: Array<{ format: string; count: number }>
+  perLab: Array<{ lab: string; count: number; at_lab: number; avg_days: string | number | null }>
+  range: { from: string | null; to: string | null; first_load_date: string | null }
 }
 
-const props = defineProps<{ stats: Stats | null }>()
+const props = defineProps<{
+  stats: Stats | null
+  range: DashboardRange
+}>()
+
+const emit = defineEmits<{
+  'update:range': [range: DashboardRange]
+}>()
+
+const presets: Array<{ key: DashboardPreset; label: string }> = [
+  { key: '3m', label: '3 months' },
+  { key: '12m', label: '12 months' },
+  { key: 'year', label: 'This year' },
+  { key: 'all', label: 'All time' },
+  { key: 'custom', label: 'Custom' },
+]
+
+const toLocalDateStr = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+const getPresetBounds = (preset: Exclude<DashboardPreset, 'custom'>): { from: string; to: string } => {
+  const now = new Date()
+  const to = toLocalDateStr(now)
+  if (preset === '3m') {
+    return { from: toLocalDateStr(new Date(now.getFullYear(), now.getMonth() - 2, 1)), to }
+  }
+  if (preset === '12m') {
+    return { from: toLocalDateStr(new Date(now.getFullYear(), now.getMonth() - 11, 1)), to }
+  }
+  if (preset === 'year') {
+    return { from: toLocalDateStr(new Date(now.getFullYear(), 0, 1)), to }
+  }
+  return { from: '', to: '' }
+}
+
+const customFrom = ref(props.range.from)
+const customTo = ref(props.range.to)
+const customError = ref('')
+
+watch(
+  () => props.range,
+  (next) => {
+    customFrom.value = next.from
+    customTo.value = next.to
+    customError.value = ''
+  },
+)
+
+const selectPreset = (preset: DashboardPreset) => {
+  customError.value = ''
+  if (preset === 'custom') {
+    emit('update:range', { preset: 'custom', from: customFrom.value, to: customTo.value })
+    return
+  }
+  emit('update:range', { preset, ...getPresetBounds(preset) })
+}
+
+const onCustomDateChange = () => {
+  if (customFrom.value && customTo.value && customFrom.value > customTo.value) {
+    customError.value = 'From date must be on or before To date.'
+    return
+  }
+  customError.value = ''
+  emit('update:range', { preset: 'custom', from: customFrom.value, to: customTo.value })
+}
 
 const summary = computed(() => ({
+  total: Number(props.stats?.summary.total ?? 0),
   active: Number(props.stats?.summary.active ?? 0),
   inDev: Number(props.stats?.summary.in_development ?? 0),
   finished: Number(props.stats?.summary.finished ?? 0),
 }))
 
-const totalShot = computed(() => summary.value.active + summary.value.inDev + summary.value.finished)
-
 const formatCount = (format: string) =>
   Number(props.stats?.formatSplit.find(f => f.format === format)?.count ?? 0)
 
-// Generate last 12 months labels (including current month)
-const last12Months = computed(() => {
-  const months = []
+const parseYearMonth = (dateStr: string) => {
+  const [y, m] = dateStr.slice(0, 7).split('-').map(Number)
+  return new Date(y!, (m ?? 1) - 1, 1)
+}
+
+const monthAxis = computed(() => {
   const now = new Date()
-  for (let i = 11; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-    months.push({
-      key,
-      label: d.toLocaleDateString('en-GB', { month: 'short' }),
-    })
+  const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  const startStr = props.range.from || props.stats?.range?.first_load_date || ''
+  const endStr = props.range.to || ''
+
+  const start = startStr ? parseYearMonth(startStr) : currentMonthStart
+  const end = endStr ? parseYearMonth(endStr) : currentMonthStart
+
+  if (start > end) {
+    return []
   }
+
+  const multiYear = start.getFullYear() !== end.getFullYear()
+  const months: Array<{ key: string; rawLabel: string; date: Date }> = []
+  const cursor = new Date(start.getFullYear(), start.getMonth(), 1)
+
+  while (cursor <= end) {
+    const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`
+    const rawLabel = cursor.toLocaleDateString('en-GB', multiYear
+      ? { month: 'short', year: '2-digit' }
+      : { month: 'short' })
+    months.push({ key, rawLabel, date: new Date(cursor) })
+    cursor.setMonth(cursor.getMonth() + 1)
+  }
+
   return months
 })
 
 const monthlyData = computed(() => {
   const map = new Map((props.stats?.perMonth ?? []).map(m => [m.month, Number(m.count)]))
-  return last12Months.value.map(m => ({ label: m.label, count: map.get(m.key) ?? 0 }))
+  const skipLabels = monthAxis.value.length > 24
+  return monthAxis.value.map((m, idx) => ({
+    key: m.key,
+    label: skipLabels && idx % 3 !== 0 ? '' : m.rawLabel,
+    count: map.get(m.key) ?? 0,
+  }))
+})
+
+const rangeSubtext = computed(() => {
+  if (props.range.preset === 'all' || (!props.range.from && !props.range.to)) {
+    return 'all time'
+  }
+  const axis = monthAxis.value
+  if (!axis.length) return ''
+  const fmtMonthYear = (d: Date) => d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
+  return `${fmtMonthYear(axis[0]!.date)} – ${fmtMonthYear(axis[axis.length - 1]!.date)}`
 })
 
 const maxMonth = computed(() => Math.max(...monthlyData.value.map(m => m.count), 1))
@@ -49,6 +150,23 @@ const perCamera = computed(() =>
 )
 const maxCamera = computed(() => Math.max(...perCamera.value.map(c => c.total), 1))
 
+const perLab = computed(() =>
+  (props.stats?.perLab ?? []).map(l => ({
+    lab: l.lab,
+    count: Number(l.count),
+    at_lab: Number(l.at_lab),
+    avg_days: l.avg_days === null || l.avg_days === undefined ? null : Number(l.avg_days),
+  }))
+)
+const maxLab = computed(() => Math.max(...perLab.value.map(l => l.count), 1))
+
+const formatLabMeta = (lab: { at_lab: number; avg_days: number | null }) => {
+  const parts: string[] = []
+  if (lab.avg_days !== null) parts.push(`avg ${lab.avg_days} days`)
+  if (lab.at_lab > 0) parts.push(`${lab.at_lab} at lab now`)
+  return parts.join(' · ')
+}
+
 const perFilm = computed(() =>
   (props.stats?.perFilm ?? []).map(f => ({ name: f.name, format: f.format, count: Number(f.count) }))
 )
@@ -57,20 +175,53 @@ const maxFilm = computed(() => Math.max(...perFilm.value.map(f => f.count), 1))
 
 <template>
   <div class="dashboard">
+    <!-- Time range bar -->
+    <div class="range-bar">
+      <div class="range-presets">
+        <button
+          v-for="p in presets"
+          :key="p.key"
+          type="button"
+          class="range-btn"
+          :class="{ active: range.preset === p.key }"
+          @click="selectPreset(p.key)"
+        >
+          {{ p.label }}
+        </button>
+      </div>
+      <div v-if="range.preset === 'custom'" class="custom-dates">
+        <label class="date-field">
+          <span>From</span>
+          <input v-model="customFrom" type="date" class="date-input" @change="onCustomDateChange" />
+        </label>
+        <label class="date-field">
+          <span>To</span>
+          <input v-model="customTo" type="date" class="date-input" @change="onCustomDateChange" />
+        </label>
+        <span v-if="customError" class="range-error">{{ customError }}</span>
+      </div>
+    </div>
+
     <!-- Summary -->
     <section class="section">
       <h2 class="section-title">Overview</h2>
       <div class="summary-grid">
         <div class="stat-card total">
           <span class="stat-label">Total Rolls</span>
-          <span class="stat-num">{{ totalShot }}</span>
+          <span class="stat-num">{{ summary.total }}</span>
         </div>
         <div class="stat-card active">
-          <span class="stat-label">Active</span>
+          <div class="stat-header">
+            <span class="stat-label">Active</span>
+            <span class="stat-sub">now</span>
+          </div>
           <span class="stat-num">{{ summary.active }}</span>
         </div>
         <div class="stat-card dev">
-          <span class="stat-label">In Development</span>
+          <div class="stat-header">
+            <span class="stat-label">In Development</span>
+            <span class="stat-sub">now</span>
+          </div>
           <span class="stat-num">{{ summary.inDev }}</span>
         </div>
         <div class="stat-card done">
@@ -90,11 +241,11 @@ const maxFilm = computed(() => Math.max(...perFilm.value.map(f => f.count), 1))
 
     <!-- Monthly activity -->
     <section class="section">
-      <h2 class="section-title">Monthly Activity <span class="section-sub">last 12 months</span></h2>
+      <h2 class="section-title">Monthly Activity <span class="section-sub">{{ rangeSubtext }}</span></h2>
       <div class="panel">
-        <div class="month-chart">
+        <div v-if="monthlyData.length" class="month-chart">
           <div class="bars-area">
-            <div v-for="m in monthlyData" :key="m.label" class="month-col">
+            <div v-for="m in monthlyData" :key="m.key" class="month-col">
               <span class="month-count" :style="{ visibility: m.count === 0 ? 'hidden' : 'visible' }">
                 {{ m.count }}
               </span>
@@ -105,9 +256,10 @@ const maxFilm = computed(() => Math.max(...perFilm.value.map(f => f.count), 1))
             </div>
           </div>
           <div class="labels-row">
-            <span v-for="m in monthlyData" :key="m.label" class="month-label">{{ m.label }}</span>
+            <span v-for="m in monthlyData" :key="m.key" class="month-label">{{ m.label }}</span>
           </div>
         </div>
+        <p v-else class="empty-hint">No monthly activity in this range.</p>
       </div>
     </section>
 
@@ -125,30 +277,50 @@ const maxFilm = computed(() => Math.max(...perFilm.value.map(f => f.count), 1))
               <span class="bar-val">{{ c.total }}</span>
             </div>
           </div>
-          <p v-else class="empty-hint">No camera data yet.</p>
+          <p v-else class="empty-hint">No camera data in this range.</p>
         </div>
       </section>
 
-      <!-- Top film stocks -->
+      <!-- Rolls per lab -->
       <section class="section">
-        <h2 class="section-title">Top Film Stocks</h2>
+        <h2 class="section-title">Rolls per Lab</h2>
         <div class="panel">
-          <div v-if="perFilm.length" class="bar-list">
-            <div v-for="f in perFilm" :key="f.name" class="bar-row">
-              <span class="bar-name">
-                {{ f.name }}
-                <span class="format-pill" :class="f.format === '35mm' ? 'pill-35' : 'pill-120'">{{ f.format }}</span>
-              </span>
-              <div class="bar-track">
-                <div class="bar-fill film-fill" :style="{ width: `${(f.count / maxFilm) * 100}%` }"></div>
+          <div v-if="perLab.length" class="bar-list">
+            <div v-for="l in perLab" :key="l.lab" class="bar-row">
+              <div class="bar-name-col">
+                <span class="bar-name">{{ l.lab }}</span>
+                <span v-if="formatLabMeta(l)" class="bar-meta">{{ formatLabMeta(l) }}</span>
               </div>
-              <span class="bar-val">{{ f.count }}</span>
+              <div class="bar-track">
+                <div class="bar-fill" :style="{ width: `${(l.count / maxLab) * 100}%` }"></div>
+              </div>
+              <span class="bar-val">{{ l.count }}</span>
             </div>
           </div>
-          <p v-else class="empty-hint">No film stock data yet.</p>
+          <p v-else class="empty-hint">No lab data in this range.</p>
         </div>
       </section>
     </div>
+
+    <!-- Top film stocks -->
+    <section class="section">
+      <h2 class="section-title">Top Film Stocks</h2>
+      <div class="panel">
+        <div v-if="perFilm.length" class="bar-list">
+          <div v-for="f in perFilm" :key="`${f.name}-${f.format}`" class="bar-row film-bar-row">
+            <span class="bar-name">
+              <span class="film-name-text">{{ f.name }}</span>
+              <span class="format-pill" :class="f.format === '35mm' ? 'pill-35' : 'pill-120'">{{ f.format }}</span>
+            </span>
+            <div class="bar-track">
+              <div class="bar-fill film-fill" :style="{ width: `${(f.count / maxFilm) * 100}%` }"></div>
+            </div>
+            <span class="bar-val">{{ f.count }}</span>
+          </div>
+        </div>
+        <p v-else class="empty-hint">No film stock data in this range.</p>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -157,6 +329,99 @@ const maxFilm = computed(() => Math.max(...perFilm.value.map(f => f.count), 1))
   display: flex;
   flex-direction: column;
   gap: 24px;
+}
+
+/* Range bar */
+.range-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #fff;
+  border: 2px solid #111;
+  border-radius: 12px;
+  padding: 12px 16px;
+  box-shadow: 4px 4px 0 #111;
+}
+
+.range-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.range-btn {
+  background: #fff;
+  color: #111;
+  border: 2px solid #111;
+  border-radius: 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  box-shadow: 2px 2px 0 #111;
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+
+.range-btn:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 #111;
+}
+
+.range-btn.active {
+  background: #111;
+  color: #fff;
+}
+
+.custom-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.date-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #555;
+}
+
+.date-input {
+  background: #f5f5f3;
+  border: 2px solid #111;
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: #111;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.range-error {
+  font-size: 12px;
+  font-weight: 700;
+  color: #c0392b;
+}
+
+.stat-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stat-sub {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: lowercase;
+  color: #888;
+  line-height: 1;
 }
 
 .section-title {
@@ -214,6 +479,7 @@ const maxFilm = computed(() => Math.max(...perFilm.value.map(f => f.count), 1))
 }
 
 .stat-num {
+  margin-top: auto;
   font-size: 36px;
   font-weight: 900;
   color: #111;
@@ -319,6 +585,34 @@ const maxFilm = computed(() => Math.max(...perFilm.value.map(f => f.count), 1))
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.film-bar-row .bar-name {
+  width: 260px;
+}
+
+.film-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-name-col {
+  width: 140px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bar-meta {
+  font-size: 10px;
+  font-weight: 600;
+  color: #777;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .bar-track {

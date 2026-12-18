@@ -3,49 +3,155 @@ import { db } from "../db.js";
 
 const router = express.Router();
 
-router.get("/stats", async (_req, res) => {
-  const [[summary]] = await db.query(`
+router.get("/stats", async (req, res) => {
+  const from = typeof req.query.from === "string" && req.query.from !== "" ? req.query.from : null;
+  const to = typeof req.query.to === "string" && req.query.to !== "" ? req.query.to : null;
+  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+
+  if (from && !datePattern.test(from)) {
+    return res.status(400).json({ error: "Invalid from date format (expected YYYY-MM-DD)" });
+  }
+  if (to && !datePattern.test(to)) {
+    return res.status(400).json({ error: "Invalid to date format (expected YYYY-MM-DD)" });
+  }
+
+  const buildRangeFilter = (alias) => {
+    const conditions = [];
+    const params = [];
+    if (from) {
+      conditions.push(`${alias}.load_date >= ?`);
+      params.push(from);
+    }
+    if (to) {
+      conditions.push(`${alias}.load_date <= ?`);
+      params.push(to);
+    }
+    return { conditions, params };
+  };
+
+  const { conditions, params } = buildRangeFilter("r");
+  const { conditions: r2Conditions, params: r2Params } = buildRangeFilter("r2");
+  const whereClause = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const andClause = conditions.length ? `AND ${conditions.join(" AND ")}` : "";
+  const r2AndClause = r2Conditions.length ? `AND ${r2Conditions.join(" AND ")}` : "";
+
+  const [[globalSummary]] = await db.query(`
     SELECT
-      SUM(CASE WHEN end_date IS NULL THEN 1 ELSE 0 END)                          AS active,
-      SUM(CASE WHEN end_date IS NOT NULL AND scanned_at IS NULL THEN 1 ELSE 0 END) AS in_development,
-      SUM(CASE WHEN scanned_at IS NOT NULL THEN 1 ELSE 0 END)                     AS finished
+      COALESCE(SUM(CASE WHEN end_date IS NULL THEN 1 ELSE 0 END), 0)                          AS active,
+      COALESCE(SUM(CASE WHEN end_date IS NOT NULL AND scanned_at IS NULL THEN 1 ELSE 0 END), 0) AS in_development,
+      DATE_FORMAT(MIN(load_date), '%Y-%m-%d')                                                 AS first_load_date
     FROM rolls
   `);
 
-  const [perCamera] = await db.query(`
+  const [[rangeSummary]] = await db.query(
+    `
+    SELECT
+      COUNT(*)                                                                  AS total,
+      COALESCE(SUM(CASE WHEN r.scanned_at IS NOT NULL THEN 1 ELSE 0 END), 0)    AS finished
+    FROM rolls r
+    ${whereClause}
+    `,
+    params
+  );
+
+  const summary = {
+    active: globalSummary.active,
+    in_development: globalSummary.in_development,
+    finished: rangeSummary.finished,
+    total: rangeSummary.total,
+  };
+
+  const [perCamera] = await db.query(
+    `
     SELECT c.model, COUNT(r.id) AS total
-    FROM cameras c
-    LEFT JOIN rolls r ON r.camera_id = c.id
+    FROM rolls r
+    JOIN cameras c ON r.camera_id = c.id
+    ${whereClause}
     GROUP BY c.id, c.model
     ORDER BY total DESC
-  `);
+    `,
+    params
+  );
 
-  const [perMonth] = await db.query(`
-    SELECT DATE_FORMAT(load_date, '%Y-%m') AS month, COUNT(*) AS count
-    FROM rolls
-    WHERE load_date >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH)
+  const [perMonth] = await db.query(
+    `
+    SELECT DATE_FORMAT(r.load_date, '%Y-%m') AS month, COUNT(*) AS count
+    FROM rolls r
+    ${whereClause}
     GROUP BY month
     ORDER BY month
-  `);
+    `,
+    params
+  );
 
-  const [perFilm] = await db.query(`
+  const [perFilm] = await db.query(
+    `
     SELECT f.name, f.format, COUNT(r.id) AS count
-    FROM film_types f
-    LEFT JOIN rolls r ON r.film_type_id = f.id
+    FROM rolls r
+    JOIN film_types f ON r.film_type_id = f.id
+    ${whereClause}
     GROUP BY f.id, f.name, f.format
-    HAVING COUNT(r.id) > 0
     ORDER BY count DESC
     LIMIT 10
-  `);
+    `,
+    params
+  );
 
-  const [formatSplit] = await db.query(`
+  const [formatSplit] = await db.query(
+    `
     SELECT f.format, COUNT(r.id) AS count
     FROM rolls r
     JOIN film_types f ON r.film_type_id = f.id
+    ${whereClause}
     GROUP BY f.format
-  `);
+    `,
+    params
+  );
 
-  res.json({ summary, perCamera, perMonth, perFilm, formatSplit });
+  const [perLab] = await db.query(
+    `
+    SELECT
+      (
+        SELECT r2.lab_name
+        FROM rolls r2
+        WHERE r2.lab_name IS NOT NULL
+          AND LOWER(TRIM(r2.lab_name)) = grouped.lab_key
+          ${r2AndClause}
+        GROUP BY r2.lab_name
+        ORDER BY COUNT(*) DESC, r2.lab_name ASC
+        LIMIT 1
+      ) AS lab,
+      grouped.count,
+      grouped.at_lab,
+      grouped.avg_days
+    FROM (
+      SELECT
+        LOWER(TRIM(r.lab_name)) AS lab_key,
+        COUNT(*) AS count,
+        COALESCE(SUM(CASE WHEN r.scanned_at IS NULL THEN 1 ELSE 0 END), 0) AS at_lab,
+        ROUND(AVG(CASE WHEN r.scanned_at IS NOT NULL AND r.sent_to_lab_date IS NOT NULL THEN DATEDIFF(r.scanned_at, r.sent_to_lab_date) END), 1) AS avg_days
+      FROM rolls r
+      WHERE r.lab_name IS NOT NULL ${andClause}
+      GROUP BY LOWER(TRIM(r.lab_name))
+    ) AS grouped
+    ORDER BY grouped.count DESC
+    `,
+    [...r2Params, ...params]
+  );
+
+  res.json({
+    summary,
+    perCamera,
+    perMonth,
+    perFilm,
+    formatSplit,
+    perLab,
+    range: {
+      from,
+      to,
+      first_load_date: globalSummary.first_load_date ?? null,
+    },
+  });
 });
 
 router.get("/active", async (_req, res) => {

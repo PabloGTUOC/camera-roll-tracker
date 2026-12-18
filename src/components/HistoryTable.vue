@@ -44,6 +44,12 @@ const handleSort = (field: SortField) => {
 
 const sortedRolls = computed(() => {
   return [...props.rolls].sort((a, b) => {
+    if (sortKey.value === 'load_date') {
+      const aMissing = a.uploaded_to_nas ? 1 : 0
+      const bMissing = b.uploaded_to_nas ? 1 : 0
+      if (aMissing !== bMissing) return aMissing - bMissing
+    }
+
     let valA = a[sortKey.value]
     let valB = b[sortKey.value]
 
@@ -96,7 +102,7 @@ const sortedRolls = computed(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="roll in sortedRolls" :key="roll.id">
+          <tr v-for="roll in sortedRolls" :key="roll.id" :class="{ 'row-missing-nas': !roll.uploaded_to_nas }">
             <td class="bold">{{ roll.model }}</td>
             <td>{{ roll.film_name }}</td>
             <td class="center">{{ roll.iso }}</td>
@@ -190,6 +196,8 @@ tbody tr {
 
 tbody tr:last-child { border-bottom: none; }
 tbody tr:hover { background: #fafaf8; }
+tbody tr.row-missing-nas { background: #fff9f8; }
+tbody tr.row-missing-nas:hover { background: #fdf2f0; }
 
 td {
   padding: 6px 8px;

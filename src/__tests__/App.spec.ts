@@ -98,4 +98,69 @@ describe('App', () => {
     expect(sections[1]!.text()).toContain('Mamiya RB67')
     expect(sections[1]!.text()).not.toContain('Hasselblad 500')
   })
+
+  it('deduplicates lab suggestions accent-insensitively keeping most frequent spelling', async () => {
+    const makeHist = (id: number, lab_name: string) => ({
+      id,
+      camera_id: 1,
+      film_type_id: 10,
+      model: 'Nikon FM2',
+      film_name: 'Portra 400',
+      iso: 400,
+      format: '35mm',
+      load_date: '2026-01-01',
+      end_date: '2026-01-10',
+      lab_name,
+      sent_to_lab_date: '2026-01-11',
+      scanned_at: '2026-01-15',
+      uploaded_to_nas: 1,
+    })
+
+    const responses = [
+      [],
+      [],
+      [],
+      [
+        {
+          id: 50,
+          camera_id: 1,
+          film_type_id: 10,
+          model: 'Nikon FM2',
+          film_name: 'Portra 400',
+          iso: 400,
+          format: '35mm',
+          load_date: '2026-02-01',
+          end_date: '2026-02-10',
+          lab_name: null,
+          sent_to_lab_date: null,
+          scanned_at: null,
+          uploaded_to_nas: 0,
+        },
+      ],
+      [
+        makeHist(1, 'Berlin Photo Studio'),
+        makeHist(2, 'Berlin Photo Studio'),
+        makeHist(3, 'Berlin Photo Studio'),
+        makeHist(4, 'Berlín Photo Studio'),
+      ],
+      null,
+    ]
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => responses.shift(),
+      })) as unknown as typeof fetch,
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const devBtn = wrapper.findAll('header .btn').find((b) => b.text().includes('Development'))!
+    await devBtn.trigger('click')
+
+    const options = wrapper.findAll('datalist option').map((o) => o.attributes('value'))
+    expect(options).toEqual(['Berlin Photo Studio'])
+  })
 })

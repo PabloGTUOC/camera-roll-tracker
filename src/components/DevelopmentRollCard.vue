@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { normalizeLabKey } from '../utils/labName'
 
 type DevelopmentRoll = {
   id: number
@@ -21,6 +22,10 @@ const props = defineProps({
     type: Object as () => DevelopmentRoll,
     required: true,
   },
+  labSuggestions: {
+    type: Array as () => string[],
+    default: () => [],
+  },
 })
 
 const emit = defineEmits<{
@@ -41,8 +46,14 @@ const fmt = (d: string) =>
   new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 
 const submitSendToLab = () => {
-  if (!labName.value || !sentDate.value) return
-  emit('sendToLab', { id: props.roll.id, lab_name: labName.value, sent_to_lab_date: sentDate.value })
+  const trimmed = labName.value.trim()
+  if (!trimmed || !sentDate.value) return
+  const matched = props.labSuggestions.find((s) => normalizeLabKey(s) === normalizeLabKey(trimmed))
+  emit('sendToLab', {
+    id: props.roll.id,
+    lab_name: matched ?? trimmed,
+    sent_to_lab_date: sentDate.value,
+  })
 }
 
 const submitMarkScanned = () => {
@@ -87,13 +98,21 @@ const submitMarkScanned = () => {
       <p class="section-title">Send to Lab</p>
       <label class="field-label">
         Lab name
-        <input v-model="labName" type="text" placeholder="e.g. Carmencita Lab" />
+        <input
+          v-model="labName"
+          type="text"
+          :list="`lab-suggestions-${roll.id}`"
+          placeholder="e.g. Carmencita Lab"
+        />
+        <datalist :id="`lab-suggestions-${roll.id}`">
+          <option v-for="lab in labSuggestions" :key="lab" :value="lab" />
+        </datalist>
       </label>
       <label class="field-label">
         Date sent
         <input v-model="sentDate" type="date" />
       </label>
-      <button class="action-btn" type="button" :disabled="!labName || !sentDate" @click="submitSendToLab">
+      <button class="action-btn" type="button" :disabled="!labName.trim() || !sentDate" @click="submitSendToLab">
         Send to Lab
       </button>
     </div>
