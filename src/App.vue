@@ -9,7 +9,7 @@ import NewCameraModal from './components/NewCameraModal.vue'
 import NewFilmTypeModal from './components/NewFilmTypeModal.vue'
 
 type Camera = { id: number; model: string; supported_film_type: string }
-type FilmType = { id: number; name: string; iso: number; format: string; expiration_date: string; quantity: number }
+type FilmType = { id: number; name: string; iso: number; format: string; expiration_date: string; quantity: number; roll_count: number }
 type ActiveRoll = {
   id: number; camera_id: number; film_type_id: number
   load_date: string; end_date: string | null
@@ -46,6 +46,8 @@ const errorMessage = ref('')
 
 const showCameraModal = ref(false)
 const showFilmTypeModal = ref(false)
+const filmTypeModalMode = ref<'create' | 'edit' | 'duplicate'>('create')
+const selectedFilmType = ref<FilmType | null>(null)
 const showLoadRollModal = ref(false)
 const filmTypeDeleteConfirm = ref<number | null>(null)
 
@@ -221,7 +223,10 @@ const put = async (path: string, body: object) => {
   const res = await fetch(`${apiBase}${path}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
-  if (!res.ok) throw new Error(`Request failed: ${res.status}`)
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data.error ?? `Request failed: ${res.status}`)
+  }
 }
 
 const del = async (path: string) => {
@@ -237,8 +242,37 @@ const createCamera = async (payload: { model: string; supported_film_type: strin
   catch (err) { handleError((err as Error).message) }
 }
 
+const openCreateFilmTypeModal = () => {
+  filmTypeModalMode.value = 'create'
+  selectedFilmType.value = null
+  showFilmTypeModal.value = true
+}
+
+const openEditFilmTypeModal = (ft: FilmType) => {
+  filmTypeModalMode.value = 'edit'
+  selectedFilmType.value = ft
+  showFilmTypeModal.value = true
+}
+
+const openDuplicateFilmTypeModal = (ft: FilmType) => {
+  filmTypeModalMode.value = 'duplicate'
+  selectedFilmType.value = ft
+  showFilmTypeModal.value = true
+}
+
+const closeFilmTypeModal = () => {
+  showFilmTypeModal.value = false
+  selectedFilmType.value = null
+}
+
 const createFilmType = async (payload: { name: string; iso: number; format: string; expiration_date: string; quantity: number }) => {
-  try { await post('/film-types', payload); showFilmTypeModal.value = false; await refreshData() }
+  try { await post('/film-types', payload); closeFilmTypeModal(); await refreshData() }
+  catch (err) { handleError((err as Error).message) }
+}
+
+const updateFilmType = async (payload: { name: string; iso: number; format: string; expiration_date: string; quantity: number }) => {
+  if (!selectedFilmType.value) return
+  try { await put(`/film-types/${selectedFilmType.value.id}`, payload); closeFilmTypeModal(); await refreshData() }
   catch (err) { handleError((err as Error).message) }
 }
 
@@ -323,7 +357,7 @@ onMounted(refreshData)
           Dashboard
         </button>
         <button type="button" class="btn" @click="showCameraModal = true">New Camera</button>
-        <button type="button" class="btn" @click="showFilmTypeModal = true">New Film Type</button>
+        <button type="button" class="btn" @click="openCreateFilmTypeModal">New Film Type</button>
         <button type="button" class="btn" @click="showLoadRollModal = true">Load Roll</button>
       </div>
     </header>
@@ -425,6 +459,8 @@ onMounted(refreshData)
               </div>
               <div class="delete-action">
                 <template v-if="filmTypeDeleteConfirm !== ft.id">
+                  <button class="btn btn-sm btn-ghost" type="button" @click="openEditFilmTypeModal(ft)">Edit</button>
+                  <button class="btn btn-sm btn-ghost" type="button" @click="openDuplicateFilmTypeModal(ft)">Duplicate</button>
                   <button class="btn btn-sm btn-ghost" type="button" @click="filmTypeDeleteConfirm = ft.id">Delete</button>
                 </template>
                 <template v-else>
@@ -529,7 +565,14 @@ onMounted(refreshData)
     </template>
 
     <NewCameraModal v-if="showCameraModal" @close="showCameraModal = false" @create="createCamera" />
-    <NewFilmTypeModal v-if="showFilmTypeModal" @close="showFilmTypeModal = false" @create="createFilmType" />
+    <NewFilmTypeModal
+      v-if="showFilmTypeModal"
+      :mode="filmTypeModalMode"
+      :initial="selectedFilmType ?? undefined"
+      @close="closeFilmTypeModal"
+      @create="createFilmType"
+      @save="updateFilmType"
+    />
     <LoadRollModal
       v-if="showLoadRollModal"
       :cameras="cameras"
@@ -832,6 +875,7 @@ h1 {
   display: flex;
   justify-content: flex-end;
   align-items: center;
+  gap: 8px;
 }
 
 .delete-confirm-row {

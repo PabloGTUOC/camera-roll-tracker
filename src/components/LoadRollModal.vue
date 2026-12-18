@@ -7,7 +7,7 @@ const props = defineProps({
     required: true,
   },
   filmTypes: {
-    type: Array as () => { id: number; name: string; iso: number; format: string; expiration_date: string }[],
+    type: Array as () => { id: number; name: string; iso: number; format: string; expiration_date: string; quantity: number }[],
     required: true,
   },
   activeRollMap: {
@@ -29,8 +29,26 @@ const selectedCamera = computed(() => props.cameras.find((c) => c.id === cameraI
 
 const eligibleFilmTypes = computed(() => {
   if (!selectedCamera.value) return []
-  return props.filmTypes.filter((film) => film.format === selectedCamera.value?.supported_film_type)
+  return props.filmTypes
+    .filter((film) => film.format === selectedCamera.value?.supported_film_type)
+    .sort((a, b) => {
+      const nameOrder = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+      if (nameOrder !== 0) return nameOrder
+      return a.expiration_date.slice(0, 10).localeCompare(b.expiration_date.slice(0, 10))
+    })
 })
+
+const formatFilmOption = (film: {
+  name: string
+  iso: number
+  format: string
+  expiration_date: string
+  quantity: number
+}) => {
+  const [year, month] = film.expiration_date.slice(0, 7).split('-')
+  const expiredSuffix = new Date(film.expiration_date) < new Date() ? ' · expired' : ''
+  return `${film.name} · ISO ${film.iso} (${film.format}) · exp ${month}/${year} · ${film.quantity} left${expiredSuffix}`
+}
 
 const selectedFilm = computed(() => props.filmTypes.find((f) => f.id === filmTypeId.value) || null)
 
@@ -75,7 +93,7 @@ const submit = () => {
           <select v-model.number="filmTypeId" :disabled="!selectedCamera">
             <option :value="null" disabled>Select film type</option>
             <option v-for="film in eligibleFilmTypes" :key="film.id" :value="film.id">
-              {{ film.name }} · ISO {{ film.iso }} ({{ film.format }})
+              {{ formatFilmOption(film) }}
             </option>
           </select>
           <small v-if="selectedCamera && !eligibleFilmTypes.length" class="hint">

@@ -1,9 +1,37 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+
+type FilmTypeInitial = {
+  name: string
+  iso: number
+  format: string
+  expiration_date: string
+  quantity: number
+  roll_count?: number
+}
+
+type FilmTypePayload = {
+  name: string
+  iso: number
+  format: string
+  expiration_date: string
+  quantity: number
+}
+
+const props = withDefaults(
+  defineProps<{
+    mode?: 'create' | 'edit' | 'duplicate'
+    initial?: FilmTypeInitial
+  }>(),
+  {
+    mode: 'create',
+  },
+)
 
 const emit = defineEmits<{
   close: []
-  create: [payload: { name: string; iso: number; format: string; expiration_date: string; quantity: number }]
+  create: [payload: FilmTypePayload]
+  save: [payload: FilmTypePayload]
 }>()
 
 const name = ref('')
@@ -12,15 +40,67 @@ const format = ref('')
 const expirationDate = ref('')
 const quantity = ref<number>(0)
 
+const resetFromProps = () => {
+  if (props.mode === 'edit' && props.initial) {
+    name.value = props.initial.name
+    iso.value = props.initial.iso
+    format.value = props.initial.format
+    expirationDate.value = props.initial.expiration_date.slice(0, 10)
+    quantity.value = props.initial.quantity
+  } else if (props.mode === 'duplicate' && props.initial) {
+    name.value = props.initial.name
+    iso.value = props.initial.iso
+    format.value = props.initial.format
+    expirationDate.value = ''
+    quantity.value = 0
+  } else {
+    name.value = ''
+    iso.value = null
+    format.value = ''
+    expirationDate.value = ''
+    quantity.value = 0
+  }
+}
+
+watch(() => [props.mode, props.initial] as const, resetFromProps, { immediate: true })
+
+const modalTitle = computed(() => {
+  if (props.mode === 'edit') return 'Edit Film Type'
+  if (props.mode === 'duplicate') return 'New Batch'
+  return 'New Film Type'
+})
+
+const submitLabel = computed(() =>
+  props.mode === 'edit' ? 'Save changes' : 'Save film type',
+)
+
+const rollCount = computed(() => props.initial?.roll_count ?? 0)
+const isFormatLocked = computed(() => props.mode === 'edit' && rollCount.value > 0)
+
+const hasSensitiveEdit = computed(() => {
+  if (!isFormatLocked.value || !props.initial) return false
+  return (
+    name.value !== props.initial.name ||
+    expirationDate.value !== props.initial.expiration_date.slice(0, 10)
+  )
+})
+
 const submit = () => {
-  if (!name.value || !iso.value || !format.value || !expirationDate.value) return
-  emit('create', {
+  if (!name.value.trim() || !iso.value || !format.value || !expirationDate.value) return
+  const payload: FilmTypePayload = {
     name: name.value,
     iso: Number(iso.value),
     format: format.value,
     expiration_date: expirationDate.value,
-    quantity: Number(quantity.value || 0)
-  })
+    quantity: Number(quantity.value || 0),
+  }
+
+  if (props.mode === 'edit') {
+    emit('save', payload)
+    return
+  }
+
+  emit('create', payload)
   name.value = ''
   iso.value = null
   format.value = ''
@@ -33,7 +113,7 @@ const submit = () => {
   <div class="overlay">
     <div class="modal">
       <header>
-        <h2>New Film Type</h2>
+        <h2>{{ modalTitle }}</h2>
         <button class="close-btn" type="button" @click="emit('close')">✕</button>
       </header>
       <form class="form" @submit.prevent="submit">
@@ -47,22 +127,28 @@ const submit = () => {
         </label>
         <label class="field-label">
           Format
-          <select v-model="format">
+          <select v-model="format" :disabled="isFormatLocked">
             <option value="" disabled>Select format</option>
             <option value="35mm">35mm</option>
             <option value="120mm">120mm</option>
           </select>
+          <span v-if="isFormatLocked" class="field-hint">
+            Format is locked: this film has been used in {{ rollCount }} roll(s).
+          </span>
         </label>
         <label class="field-label">
           Expiration date
           <input v-model="expirationDate" type="date" />
         </label>
+        <p v-if="hasSensitiveEdit" class="field-warning">
+          This film has been used in {{ rollCount }} roll(s). Changing it also changes what those rolls show. For new rolls with a different expiry, use Duplicate instead.
+        </p>
         <label class="field-label">
           Quantity (rolls in stock)
           <input v-model.number="quantity" type="number" min="0" placeholder="0" />
         </label>
-        <button class="submit-btn" type="submit" :disabled="!name || !iso || !format || !expirationDate">
-          Save film type
+        <button class="submit-btn" type="submit" :disabled="!name.trim() || !iso || !format || !expirationDate">
+          {{ submitLabel }}
         </button>
       </form>
     </div>
@@ -141,6 +227,32 @@ input, select {
   color: #111;
   font-size: 14px;
   font-weight: 600;
+}
+
+select:disabled {
+  background: #e5e5e3;
+  color: #777;
+  cursor: not-allowed;
+}
+
+.field-hint {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #666;
+}
+
+.field-warning {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1.5px solid #d97706;
+  border-radius: 8px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .submit-btn {
