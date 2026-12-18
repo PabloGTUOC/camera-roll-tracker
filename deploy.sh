@@ -1,14 +1,31 @@
 #!/bin/bash
 set -e
 
-NAS_IP="192.168.50.174"
 NAS_USER="root"
 
+if [ -n "${NAS_HOST:-}" ]; then
+  RESOLVED_HOST="$NAS_HOST"
+else
+  RESOLVED_HOST=""
+  for candidate in nas 192.168.50.174; do
+    if ssh -o BatchMode=yes -o ConnectTimeout=5 "$NAS_USER@$candidate" true 2>/dev/null; then
+      RESOLVED_HOST="$candidate"
+      break
+    fi
+  done
+  if [ -z "$RESOLVED_HOST" ]; then
+    echo "NAS not reachable: connect Tailscale on this Mac or be on the home network" >&2
+    exit 1
+  fi
+fi
+
+echo "→ Deploying to $RESOLVED_HOST"
+
 echo "→ Checking EDIT_TOKEN on NAS..."
-if ! ssh $NAS_USER@$NAS_IP "test -f /root/camera-roll-tracker.env && grep -qE '^EDIT_TOKEN=.+' /root/camera-roll-tracker.env"; then
+if ! ssh -o ConnectTimeout=10 "$NAS_USER@$RESOLVED_HOST" "test -f /root/camera-roll-tracker.env && grep -qE '^EDIT_TOKEN=.+' /root/camera-roll-tracker.env"; then
   echo "Error: /root/camera-roll-tracker.env is missing or does not contain a non-empty EDIT_TOKEN= line on the NAS."
   echo "Create it on the NAS before deploying:"
-  echo "  ssh $NAS_USER@$NAS_IP"
+  echo "  ssh $NAS_USER@$RESOLVED_HOST"
   echo "  printf 'EDIT_TOKEN=your-secret-token\n' > /root/camera-roll-tracker.env && chmod 600 /root/camera-roll-tracker.env"
   exit 1
 fi
@@ -24,11 +41,11 @@ docker save camera-roll-frontend:latest | gzip > /tmp/camera-roll-frontend.tar.g
 docker save camera-roll-backend:latest | gzip > /tmp/camera-roll-backend.tar.gz
 
 echo "→ Transferring to NAS..."
-scp /tmp/camera-roll-frontend.tar.gz $NAS_USER@$NAS_IP:/tmp/
-scp /tmp/camera-roll-backend.tar.gz $NAS_USER@$NAS_IP:/tmp/
+scp -o ConnectTimeout=10 /tmp/camera-roll-frontend.tar.gz "$NAS_USER@$RESOLVED_HOST:/tmp/"
+scp -o ConnectTimeout=10 /tmp/camera-roll-backend.tar.gz "$NAS_USER@$RESOLVED_HOST:/tmp/"
 
 echo "→ Loading and restarting on NAS..."
-ssh $NAS_USER@$NAS_IP << 'EOF'
+ssh -o ConnectTimeout=10 "$NAS_USER@$RESOLVED_HOST" << 'EOF'
   docker load < /tmp/camera-roll-frontend.tar.gz
   docker load < /tmp/camera-roll-backend.tar.gz
   docker stop camera-roll-frontend camera-roll-backend
