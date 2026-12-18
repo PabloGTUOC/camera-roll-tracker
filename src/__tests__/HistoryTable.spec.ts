@@ -49,4 +49,19 @@ describe('HistoryTable', () => {
 
     expect(getModels()).toEqual(['Canon AE-1', 'Hasselblad 500', 'Leica M6', 'Pentax K1000'])
   })
+
+  it('renders status labels instead of .nas-btn buttons when canEdit is false', () => {
+    const rolls = [
+      makeRoll({ id: 1, uploaded_to_nas: 1 }),
+      makeRoll({ id: 2, uploaded_to_nas: 0 }),
+    ]
+
+    const wrapper = mount(HistoryTable, {
+      props: { rolls, canEdit: false },
+    })
+
+    expect(wrapper.findAll('.nas-btn')).toHaveLength(0)
+    expect(wrapper.text()).toContain('✓ Backup')
+    expect(wrapper.text()).toContain('✗ Missing')
+  })
 })

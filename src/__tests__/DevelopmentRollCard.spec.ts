@@ -24,6 +24,7 @@ describe('DevelopmentRollCard', () => {
       props: {
         roll: baseRoll,
         labSuggestions: ['Berlin Photo Studio', 'Carmencita'],
+        canEdit: true,
       },
     })
 
@@ -51,6 +52,7 @@ describe('DevelopmentRollCard', () => {
       props: {
         roll: baseRoll,
         labSuggestions: ['Berlin Photo Studio', 'Carmencita'],
+        canEdit: true,
       },
     })
 

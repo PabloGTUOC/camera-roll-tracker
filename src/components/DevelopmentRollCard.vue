@@ -26,6 +26,10 @@ const props = defineProps({
     type: Array as () => string[],
     default: () => [],
   },
+  canEdit: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits<{
@@ -74,15 +78,17 @@ const submitMarkScanned = () => {
         <span class="badge" :class="isAtLab ? 'at-lab' : 'awaiting'">
           {{ isAtLab ? 'At the Lab' : 'Awaiting Lab' }}
         </span>
-        <template v-if="!confirmDelete">
-          <button class="delete-btn" type="button" @click="confirmDelete = true" title="Delete roll">✕</button>
-        </template>
-        <template v-else>
-          <div class="confirm-inline">
-            <span class="confirm-text">Delete?</span>
-            <button class="confirm-yes" type="button" @click="emit('deleteRoll', roll.id)">Yes</button>
-            <button class="confirm-no" type="button" @click="confirmDelete = false">No</button>
-          </div>
+        <template v-if="canEdit">
+          <template v-if="!confirmDelete">
+            <button class="delete-btn" type="button" @click="confirmDelete = true" title="Delete roll">✕</button>
+          </template>
+          <template v-else>
+            <div class="confirm-inline">
+              <span class="confirm-text">Delete?</span>
+              <button class="confirm-yes" type="button" @click="emit('deleteRoll', roll.id)">Yes</button>
+              <button class="confirm-no" type="button" @click="confirmDelete = false">No</button>
+            </div>
+          </template>
         </template>
       </div>
     </header>
@@ -94,7 +100,7 @@ const submitMarkScanned = () => {
     </div>
 
     <!-- Phase 1: send to lab -->
-    <div v-if="!isAtLab" class="section">
+    <div v-if="!isAtLab && canEdit" class="section">
       <p class="section-title">Send to Lab</p>
       <label class="field-label">
         Lab name
@@ -118,19 +124,21 @@ const submitMarkScanned = () => {
     </div>
 
     <!-- Phase 2: at lab, awaiting scan -->
-    <div v-else class="section">
+    <div v-else-if="isAtLab" class="section">
       <p class="section-title">At the Lab</p>
       <div class="lab-info">
         <span class="lab-name">{{ roll.lab_name }}</span>
         <span class="lab-date">Sent {{ fmt(roll.sent_to_lab_date!) }}</span>
       </div>
-      <label class="field-label">
-        Scanned / received date
-        <input v-model="scannedDate" type="date" />
-      </label>
-      <button class="action-btn done" type="button" :disabled="!scannedDate" @click="submitMarkScanned">
-        ✓ Mark as Scanned
-      </button>
+      <template v-if="canEdit">
+        <label class="field-label">
+          Scanned / received date
+          <input v-model="scannedDate" type="date" />
+        </label>
+        <button class="action-btn done" type="button" :disabled="!scannedDate" @click="submitMarkScanned">
+          ✓ Mark as Scanned
+        </button>
+      </template>
     </div>
   </article>
 </template>

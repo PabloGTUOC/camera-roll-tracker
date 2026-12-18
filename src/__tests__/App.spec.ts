@@ -1,10 +1,21 @@
 import { mount, flushPromises } from '@vue/test-utils'
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 import App from '../App.vue'
 
 describe('App', () => {
+  beforeEach(() => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, String(v)) },
+      removeItem: (k: string) => { store.delete(k) },
+      clear: () => { store.clear() },
+    })
+  })
+
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -35,12 +46,19 @@ describe('App', () => {
       [], // historyRolls mock response
     ]
 
+    localStorage.setItem('crt-edit-token', 'secret-token')
+
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => responses.shift(),
-      })) as unknown as typeof fetch,
+      vi.fn(async (url: string) => {
+        if (url === '/api/auth/check') {
+          return { ok: true, status: 204, json: async () => ({}) }
+        }
+        return {
+          ok: true,
+          json: async () => responses.shift(),
+        }
+      }) as unknown as typeof fetch,
     )
 
     const wrapper = mount(App)
@@ -76,12 +94,19 @@ describe('App', () => {
       null,
     ]
 
+    localStorage.setItem('crt-edit-token', 'secret-token')
+
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => responses.shift(),
-      })) as unknown as typeof fetch,
+      vi.fn(async (url: string) => {
+        if (url === '/api/auth/check') {
+          return { ok: true, status: 204, json: async () => ({}) }
+        }
+        return {
+          ok: true,
+          json: async () => responses.shift(),
+        }
+      }) as unknown as typeof fetch,
     )
 
     const wrapper = mount(App)
@@ -146,12 +171,19 @@ describe('App', () => {
       null,
     ]
 
+    localStorage.setItem('crt-edit-token', 'secret-token')
+
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => responses.shift(),
-      })) as unknown as typeof fetch,
+      vi.fn(async (url: string) => {
+        if (url === '/api/auth/check') {
+          return { ok: true, status: 204, json: async () => ({}) }
+        }
+        return {
+          ok: true,
+          json: async () => responses.shift(),
+        }
+      }) as unknown as typeof fetch,
     )
 
     const wrapper = mount(App)
@@ -162,5 +194,36 @@ describe('App', () => {
 
     const options = wrapper.findAll('datalist option').map((o) => o.attributes('value'))
     expect(options).toEqual(['Berlin Photo Studio'])
+  })
+
+  it('hides edit buttons when locked and shows them with Editing enabled badge after unlocking', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/auth/check') {
+          return { ok: true, status: 204, json: async () => ({}) }
+        }
+        if (url.startsWith('/api/rolls/stats')) {
+          return { ok: true, json: async () => null }
+        }
+        return { ok: true, json: async () => [] }
+      }) as unknown as typeof fetch,
+    )
+
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect(wrapper.find('.token-input').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Load Roll')
+    expect(wrapper.text()).not.toContain('New Camera')
+
+    await wrapper.find('.token-input').setValue('my-secret-token')
+    await wrapper.find('form.token-bar').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(wrapper.find('.token-input').exists()).toBe(false)
+    expect(wrapper.find('.token-badge').text()).toBe('Editing enabled')
+    expect(wrapper.text()).toContain('Load Roll')
+    expect(wrapper.text()).toContain('New Camera')
   })
 })

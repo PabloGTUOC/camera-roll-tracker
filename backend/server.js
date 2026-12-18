@@ -1,14 +1,18 @@
 import express from "express";
-import cors from "cors";
 
+import { checkAuthHandler, requireEditToken, warnIfTokenUnconfigured } from "./auth.js";
 import camerasRouter from "./routes/cameras.js";
 import filmTypesRouter from "./routes/filmTypes.js";
 import rollsRouter from "./routes/rolls.js";
 
 const app = express();
 
-app.use(cors());
+warnIfTokenUnconfigured();
+
 app.use(express.json());
+
+app.get("/auth/check", checkAuthHandler);
+app.use(requireEditToken);
 
 app.use("/cameras", camerasRouter);
 app.use("/film-types", filmTypesRouter);

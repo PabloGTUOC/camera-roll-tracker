@@ -7,6 +7,7 @@ import HistoryTable from './components/HistoryTable.vue'
 import LoadRollModal from './components/LoadRollModal.vue'
 import NewCameraModal from './components/NewCameraModal.vue'
 import NewFilmTypeModal from './components/NewFilmTypeModal.vue'
+import { useEditToken } from './composables/useEditToken'
 import { normalizeLabKey } from './utils/labName'
 
 type Camera = { id: number; model: string; supported_film_type: string }
@@ -38,6 +39,25 @@ type Tab = 'cameras' | 'inventory' | 'development' | 'history' | 'dashboard'
 
 const apiBase = '/api'
 const currentTab = ref<Tab>('cameras')
+
+const {
+  editToken,
+  canEdit,
+  tokenError,
+  isCheckingToken,
+  verifyStoredToken,
+  unlockWithToken,
+  lockEditing,
+  invalidateToken,
+} = useEditToken(apiBase)
+const tokenInput = ref('')
+
+const handleUnlock = async () => {
+  const ok = await unlockWithToken(tokenInput.value)
+  if (ok) {
+    tokenInput.value = ''
+  }
+}
 
 const cameras = ref<Camera[]>([])
 const filmTypes = ref<FilmType[]>([])
@@ -294,10 +314,21 @@ const refreshData = async () => {
   finally { isLoading.value = false }
 }
 
+const authHeaders = (): Record<string, string> =>
+  editToken.value ? { 'X-Edit-Token': editToken.value } : {}
+
+const handleUnauthorizedWrite = () => {
+  invalidateToken()
+  throw new Error('Edit token is no longer valid')
+}
+
 const post = async (path: string, body: object) => {
   const res = await fetch(`${apiBase}${path}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body),
   })
+  if (res.status === 401) handleUnauthorizedWrite()
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
     throw new Error(data.error ?? `Request failed: ${res.status}`)
@@ -306,8 +337,11 @@ const post = async (path: string, body: object) => {
 
 const put = async (path: string, body: object) => {
   const res = await fetch(`${apiBase}${path}`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body),
   })
+  if (res.status === 401) handleUnauthorizedWrite()
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
     throw new Error(data.error ?? `Request failed: ${res.status}`)
@@ -315,7 +349,11 @@ const put = async (path: string, body: object) => {
 }
 
 const del = async (path: string) => {
-  const res = await fetch(`${apiBase}${path}`, { method: 'DELETE' })
+  const res = await fetch(`${apiBase}${path}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  })
+  if (res.status === 401) handleUnauthorizedWrite()
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
     throw new Error(data.error ?? `Request failed: ${res.status}`)
@@ -411,7 +449,19 @@ const deleteFilmType = async (id: number) => {
   catch (err) { handleError((err as Error).message) }
 }
 
-onMounted(refreshData)
+watch(canEdit, (allowed) => {
+  if (!allowed) {
+    showCameraModal.value = false
+    closeFilmTypeModal()
+    showLoadRollModal.value = false
+    filmTypeDeleteConfirm.value = null
+  }
+})
+
+onMounted(() => {
+  verifyStoredToken(handleError)
+  refreshData()
+})
 </script>
 
 <template>
@@ -441,9 +491,28 @@ onMounted(refreshData)
         <button type="button" class="btn" :class="{ active: currentTab === 'dashboard' }" @click="currentTab = 'dashboard'">
           Dashboard
         </button>
-        <button type="button" class="btn" @click="showCameraModal = true">New Camera</button>
-        <button type="button" class="btn" @click="openCreateFilmTypeModal">New Film Type</button>
-        <button type="button" class="btn" @click="showLoadRollModal = true">Load Roll</button>
+        <template v-if="canEdit">
+          <button type="button" class="btn" @click="showCameraModal = true">New Camera</button>
+          <button type="button" class="btn" @click="openCreateFilmTypeModal">New Film Type</button>
+          <button type="button" class="btn" @click="showLoadRollModal = true">Load Roll</button>
+        </template>
+      </div>
+      <form v-if="!canEdit" class="token-bar" @submit.prevent="handleUnlock">
+        <input
+          v-model="tokenInput"
+          type="password"
+          class="token-input"
+          placeholder="Edit token"
+          aria-label="Edit token"
+        />
+        <button type="submit" class="btn btn-sm btn-ghost" :disabled="!tokenInput || isCheckingToken">
+          Unlock
+        </button>
+        <span v-if="tokenError" class="token-error">{{ tokenError }}</span>
+      </form>
+      <div v-else class="token-bar unlocked">
+        <span class="token-badge">Editing enabled</span>
+        <button type="button" class="btn btn-sm btn-ghost" @click="lockEditing">Lock</button>
       </div>
     </header>
 
@@ -461,6 +530,7 @@ onMounted(refreshData)
               :key="camera.id"
               :camera="camera"
               :active-roll="activeRollMap.get(camera.id)"
+              :can-edit="canEdit"
               @finish-roll="finishRoll"
               @unload-roll="unloadRoll"
               @delete-camera="deleteCamera"
@@ -536,13 +606,16 @@ onMounted(refreshData)
               <h3 class="film-card__name">{{ ft.name }}</h3>
               <p class="film-card__expires">Expires: {{ fmt(ft.expiration_date) }}</p>
             </div>
-            <div class="film-card__actions">
-              <div class="quantity-controller">
+            <div v-if="canEdit || ft.quantity !== undefined" class="film-card__actions">
+              <div v-if="canEdit" class="quantity-controller">
                 <button class="qty-btn" type="button" @click="updateFilmTypeQuantity(ft.id, Math.max(0, ft.quantity - 1))" :disabled="ft.quantity <= 0">−</button>
                 <span class="qty-display">{{ ft.quantity }} {{ ft.quantity === 1 ? 'roll' : 'rolls' }}</span>
                 <button class="qty-btn" type="button" @click="updateFilmTypeQuantity(ft.id, ft.quantity + 1)">+</button>
               </div>
-              <div class="delete-action">
+              <div v-else class="quantity-readonly">
+                <span class="qty-display">{{ ft.quantity }} {{ ft.quantity === 1 ? 'roll' : 'rolls' }}</span>
+              </div>
+              <div v-if="canEdit" class="delete-action">
                 <template v-if="filmTypeDeleteConfirm !== ft.id">
                   <button class="btn btn-sm btn-ghost" type="button" @click="openEditFilmTypeModal(ft)">Edit</button>
                   <button class="btn btn-sm btn-ghost" type="button" @click="openDuplicateFilmTypeModal(ft)">Duplicate</button>
@@ -571,6 +644,7 @@ onMounted(refreshData)
           :key="roll.id"
           :roll="roll"
           :lab-suggestions="labSuggestions"
+          :can-edit="canEdit"
           @send-to-lab="sendToLab"
           @mark-scanned="markScanned"
           @delete-roll="deleteDevRoll"
@@ -646,7 +720,7 @@ onMounted(refreshData)
           </div>
         </div>
 
-        <HistoryTable :rolls="filteredHistoryRolls" @update-nas-backup="updateNasBackup" />
+        <HistoryTable :rolls="filteredHistoryRolls" :can-edit="canEdit" @update-nas-backup="updateNasBackup" />
       </section>
     </template>
 
@@ -725,6 +799,49 @@ h1 {
   flex-wrap: wrap;
   align-items: flex-start;
   padding-top: 4px;
+}
+
+.token-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.token-input {
+  background: #fff;
+  border: 2px solid #111;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #111;
+  width: 150px;
+  box-shadow: 2px 2px 0 #111;
+}
+
+.token-badge {
+  background: #eafaf1;
+  border: 2px solid #1a7a44;
+  color: #1a7a44;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.token-error {
+  font-size: 12px;
+  font-weight: 700;
+  color: #c0392b;
+}
+
+.quantity-readonly {
+  display: flex;
+  align-items: center;
 }
 
 /* Base button */

@@ -20,6 +20,10 @@ const props = defineProps({
     type: Array as () => HistoryRoll[],
     required: true,
   },
+  canEdit: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits<{
@@ -117,6 +121,7 @@ const sortedRolls = computed(() => {
             <td><span class="scanned-badge">✓ {{ fmt(roll.scanned_at) }}</span></td>
             <td>
               <button
+                v-if="canEdit"
                 type="button"
                 class="nas-btn"
                 :class="{ 'is-uploaded': !!roll.uploaded_to_nas }"
@@ -125,6 +130,13 @@ const sortedRolls = computed(() => {
                 <span v-if="roll.uploaded_to_nas">✓ Backup</span>
                 <span v-else>✗ Missing</span>
               </button>
+              <span
+                v-else
+                class="nas-status"
+                :class="{ 'is-uploaded': !!roll.uploaded_to_nas }"
+              >
+                {{ roll.uploaded_to_nas ? '✓ Backup' : '✗ Missing' }}
+              </span>
             </td>
           </tr>
         </tbody>
@@ -267,5 +279,27 @@ td.muted { color: #777; }
   border-color: #c0392b;
   color: #c0392b;
   background: #fdf2f2;
+}
+
+.nas-status {
+  border: 1.5px solid #c0392b;
+  color: #c0392b;
+  background: #fdf2f2;
+  border-radius: 12px;
+  padding: 1px 6px;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.nas-status.is-uploaded {
+  border-color: #1a7a44;
+  color: #1a7a44;
+  background: #eafaf1;
 }
 </style>

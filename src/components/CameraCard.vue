@@ -16,6 +16,10 @@ const props = defineProps({
     } | null,
     default: null,
   },
+  canEdit: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits<{
@@ -60,7 +64,7 @@ const fmt = (d: string) =>
         <div v-if="activeRoll" class="chip" :class="{ expired: expirationLabel === 'Expired film' }">
           {{ expirationLabel }}
         </div>
-        <div class="delete-wrap">
+        <div v-if="canEdit" class="delete-wrap">
           <button
             v-if="!confirmDelete"
             class="delete-btn"
@@ -84,7 +88,7 @@ const fmt = (d: string) =>
     <p v-if="activeRoll" class="meta">Expires on {{ fmt(activeRoll.expiration_date) }}</p>
     <p v-else class="meta">Waiting for the next roll.</p>
 
-    <div v-if="activeRoll" class="finish">
+    <div v-if="activeRoll && canEdit" class="finish">
       <label class="finish-label" for="end-date">End date</label>
       <input id="end-date" v-model="endDate" type="date" />
       <div class="finish-row">
